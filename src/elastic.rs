@@ -2,7 +2,7 @@ use std::fmt;
 
 use reqwest::{Certificate, Client};
 use serde::{Deserialize, Serialize};
-use tracing::debug;
+use tracing::{debug, instrument};
 use url::Url;
 
 
@@ -142,6 +142,7 @@ impl ElasticClient {
         }
     }
 
+    #[instrument(skip(self))]
     pub async fn upsert_document(&self, index: &str, id: &str, body: serde_json::Value) -> Result<(), Error> {
         let mut put_url = self.base_url.clone();
         let mut put_path_segs = put_url.path_segments_mut()
@@ -177,6 +178,7 @@ impl ElasticClient {
         }
     }
 
+    #[instrument(skip(self))]
     pub async fn delete_document(&self, index: &str, id: &str) -> Result<(), Error> {
         let mut delete_url = self.base_url.clone();
         let mut delete_path_segs = delete_url.path_segments_mut()
@@ -203,6 +205,7 @@ impl ElasticClient {
         }
     }
 
+    #[instrument(skip(self))]
     pub async fn delete_all_documents(&self, index: &str) -> Result<(), Error> {
         let mut delete_url = self.base_url.clone();
         let mut delete_path_segs = delete_url.path_segments_mut()
@@ -230,6 +233,7 @@ impl ElasticClient {
         }
     }
 
+    #[instrument(skip(self))]
     pub async fn get_all_document_ids(&self, index: &str, sort_field: &str) -> Result<Vec<String>, Error> {
         let mut search_url = self.base_url.clone();
         let mut search_path_segs = search_url.path_segments_mut()
@@ -241,6 +245,7 @@ impl ElasticClient {
         let mut search_after = serde_json::Value::Null;
         let mut ids = Vec::new();
         loop {
+            debug!("searching after ID {:?}", search_after);
             let mut base_query_body = serde_json::json!({
                 "query": {
                     "match_all": {},
