@@ -4,6 +4,7 @@ mod token_auth_client;
 mod wave_suite;
 
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -48,7 +49,7 @@ async fn run() {
         config.wave_suite.auth_url(),
         config.wave_suite.logout_url(),
         config.wave_suite.username.clone(),
-        config.elastic.password.clone(),
+        config.wave_suite.password.clone(),
         ws_custom_certs.as_ref().map(|cc| cc.as_slice()),
         config.wave_suite.trust_system_certificate_authorities,
     );
