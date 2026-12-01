@@ -184,6 +184,7 @@ impl TokenAuthClientInner {
         use_system_tls_certs: bool,
     ) -> Self {
         let mut builder = Client::builder()
+            .tls_sslkeylogfile(true)
             .user_agent("elasticwave (github.com/RavuAlHemio/elasticwave)");
         match (custom_tls_certs, use_system_tls_certs) {
             (Some(certs), true) => {
@@ -323,7 +324,7 @@ impl TokenAuthClientInner {
 
     async fn try_perform_after_refreshing_token<'a>(&self, state: &mut ClientState, method: &Method, url: &Url, body: Option<Body<'a>>) -> ResponseResult {
         if !state.has_refresh_token() {
-            debug!("cannot perform request with access token as there is none");
+            debug!("cannot perform request with refresh token as there is none");
             return ResponseResult::CredentialMissing;
         }
 
