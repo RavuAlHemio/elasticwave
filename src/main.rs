@@ -117,7 +117,7 @@ async fn run() {
 
         // update set of active alarms
         let active_alarms_elastic_res = el_client
-            .get_all_document_ids(&config_copy.elastic.active_alarms_index).await;
+            .get_all_document_ids(&config_copy.elastic.active_alarms_index, "fdn").await;
         match active_alarms_elastic_res {
             Ok(active_alarms_elastic) => {
                 let elastic_set: HashSet<String> = active_alarms_elastic

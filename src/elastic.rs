@@ -230,7 +230,7 @@ impl ElasticClient {
         }
     }
 
-    pub async fn get_all_document_ids(&self, index: &str) -> Result<Vec<String>, Error> {
+    pub async fn get_all_document_ids(&self, index: &str, sort_field: &str) -> Result<Vec<String>, Error> {
         let mut search_url = self.base_url.clone();
         let mut search_path_segs = search_url.path_segments_mut()
             .expect("base URL does not have path segments");
