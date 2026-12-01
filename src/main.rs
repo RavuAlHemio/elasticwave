@@ -14,7 +14,7 @@ use tokio::time::sleep;
 use tracing::{debug, error, info};
 
 use crate::config::{CONFIG, Config};
-use crate::elastic::{AuthInfo, ElasticClient};
+use crate::elastic::{AuthInfo, DocumentToUpsert, ElasticClient};
 use crate::token_auth_client::TokenAuthClient;
 use crate::wave_suite::WaveSuiteClient;
 
@@ -26,6 +26,34 @@ struct Opts {
 
     #[arg(short, long)]
     pub token_pair_file: Option<PathBuf>,
+}
+
+
+async fn upsert_batch(el_client: &ElasticClient, index: &str, upsert_buffer: &[DocumentToUpsert<'_>]) {
+    if upsert_buffer.len() == 0 {
+        // boring
+        return;
+    }
+
+    // try upserting as batch
+    if let Err(e) = el_client.upsert_multiple_documents(index, upsert_buffer).await {
+        error!("failed to upsert batch of alarms: {}", e);
+        debug!("attempting individual upserts");
+        for upsert in upsert_buffer {
+            debug!("upserting {}", upsert.id);
+            let upsert_res = el_client.upsert_document(
+                index,
+                &*upsert.id,
+                upsert.value.clone().into_owned(),
+            ).await;
+            if let Err(e) = upsert_res {
+                error!(
+                    "failed to upsert alarm {:?} in alarm info index {:?}: {}",
+                    upsert.id, index, e,
+                );
+            }
+        }
+    }
 }
 
 
@@ -95,25 +123,29 @@ async fn run() {
 
         // upsert each alarm's info into an Elastic document
         info!("fetching alarm details");
+        let mut upsert_buffer = Vec::with_capacity(10);
         for alarm_id in &alarm_ids {
             let alarm = wave_suite_client.get_alarm_by_id(alarm_id)
                 .await.expect("failed to get alarm");
             let alarm_json = serde_json::to_value(&alarm.data)
                 .expect("failed to serialize alarm to JSON");
+            upsert_buffer.push(DocumentToUpsert::new_owned(alarm_id.clone(), alarm_json));
 
-            debug!("upserting {}", alarm_id);
-            let upsert_res = el_client.upsert_document(
-                &config_copy.elastic.alarm_info_index,
-                alarm_id,
-                alarm_json,
-            ).await;
-            if let Err(e) = upsert_res {
-                error!(
-                    "failed to upsert alarm {:?} in alarm info index {:?}: {}",
-                    alarm_id, config_copy.elastic.alarm_info_index, e,
-                );
+            if upsert_buffer.len() >= 10 {
+                upsert_batch(
+                    &el_client,
+                    &config_copy.elastic.alarm_info_index,
+                    &upsert_buffer
+                ).await;
+                upsert_buffer.clear();
             }
         }
+
+        upsert_batch(
+            &el_client,
+            &config_copy.elastic.alarm_info_index,
+            &upsert_buffer
+        ).await;
 
         // update set of active alarms
         let active_alarms_elastic_res = el_client

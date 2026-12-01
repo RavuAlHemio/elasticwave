@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 
 use reqwest::{Certificate, Client};
@@ -101,6 +102,27 @@ struct SearchHit {
     pub sort_key: serde_json::Value,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub struct DocumentToUpsert<'a> {
+    pub id: Cow<'a, str>,
+    pub value: Cow<'a, serde_json::Value>,
+}
+impl<'a> DocumentToUpsert<'a> {
+    pub fn new_borrowed(id: &'a str, value: &'a serde_json::Value) -> Self {
+        Self {
+            id: Cow::Borrowed(id),
+            value: Cow::Borrowed(value),
+        }
+    }
+
+    pub fn new_owned(id: String, value: serde_json::Value) -> Self {
+        Self {
+            id: Cow::Owned(id),
+            value: Cow::Owned(value),
+        }
+    }
+}
+
 pub struct ElasticClient {
     base_url: Url,
     auth_info: AuthInfo,
@@ -162,6 +184,71 @@ impl ElasticClient {
         let response_res = builder
             .header("Content-Type", "application/json")
             .body(body_string)
+            .send().await;
+        match response_res {
+            Ok(resp) => {
+                let status = resp.status();
+                let err_res = resp.error_for_status_ref()
+                    .map(drop)
+                    .map_err(Error::HttpClient);
+                if let Ok(value) = resp.text().await {
+                    debug!("Elastic response: [{}] {}", status, value);
+                }
+                err_res
+            },
+            Err(e) => Err(Error::HttpClient(e))
+        }
+    }
+
+    #[instrument(skip(self))]
+    pub async fn upsert_multiple_documents(&self, index: &str, documents: &[DocumentToUpsert<'_>]) -> Result<(), Error> {
+        let mut bulk_url = self.base_url.clone();
+        let mut bulk_path_segs = bulk_url.path_segments_mut()
+            .expect("base URL does not have path segments");
+        bulk_path_segs.push(index);
+        bulk_path_segs.push("_bulk");
+        drop(bulk_path_segs);
+
+        // assemble the body, which is a repeating sequence of lines of type A and B:
+        // A: {"index":{"_id":"..."}}
+        // B: {"key1":"value1","key2":42}
+        // use assertions to ensure that none of the elements contains a newline character
+
+        let mut buffer = Vec::new();
+        let mut body_bytes = Vec::new();
+        for document in documents {
+            buffer.clear();
+            let line_a_json = serde_json::json!({
+                "index": { // "index" is meant as a verb here, as in "index this"
+                    "_id": document.id,
+                },
+            });
+            serde_json::to_writer(&mut buffer, &line_a_json)
+                .expect("failed to serialize line-A serde_json::Value to JSON?!");
+            assert_ne!(buffer.len(), 0);
+            assert!(!buffer.contains(&0x0A));
+            body_bytes.reserve(buffer.len() + 1);
+            body_bytes.append(&mut buffer);
+            body_bytes.push(0x0A);
+
+            buffer.clear();
+            // line B is just the document itself
+            serde_json::to_writer(&mut buffer, &*document.value)
+                .expect("failed to serialize line-B (document) serde_json::Value to JSON?!");
+            assert_ne!(buffer.len(), 0);
+            assert!(!buffer.contains(&0x0A));
+            body_bytes.reserve(buffer.len() + 1);
+            body_bytes.append(&mut buffer);
+            body_bytes.push(0x0A);
+        }
+
+        // push it
+        let mut builder = self.client
+            .post(bulk_url);
+        builder = self.auth_info.apply_to_builder(builder);
+        let response_res = builder
+            .header("Content-Type", "application/json")
+            .body(body_bytes)
             .send().await;
         match response_res {
             Ok(resp) => {
