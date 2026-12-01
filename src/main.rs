@@ -11,7 +11,7 @@ use std::time::Duration;
 use clap::Parser;
 use tokio::sync::RwLock;
 use tokio::time::sleep;
-use tracing::{debug, error};
+use tracing::{debug, error, info};
 
 use crate::config::{CONFIG, Config};
 use crate::elastic::{AuthInfo, ElasticClient};
@@ -73,6 +73,7 @@ async fn run() {
         .expect("CONFIG already set?!");
 
     loop {
+        info!("fetching active alarm IDs");
         let config_copy = {
             let config_guard = CONFIG
                 .get().expect("CONFIG not set?!")
@@ -93,6 +94,7 @@ async fn run() {
         }
 
         // upsert each alarm's info into an Elastic document
+        info!("fetching alarm details");
         for alarm_id in &alarm_ids {
             let alarm = wave_suite_client.get_alarm_by_id(alarm_id)
                 .await.expect("failed to get alarm");
@@ -129,6 +131,7 @@ async fn run() {
                 let delete_us = elastic_set.difference(&wave_suite_set);
                 let add_us = wave_suite_set.difference(&elastic_set);
 
+                info!("remove alarms that are no longer active from the active list");
                 for delete_me in delete_us {
                     debug!("removing {:?} from active alarms", delete_me);
                     let delete_res = el_client.delete_document(
@@ -140,6 +143,7 @@ async fn run() {
                     }
                 }
 
+                info!("adding alarms that are newly active to the active list");
                 for add_me in add_us {
                     debug!("adding {:?} to active alarms", add_me);
                     let add_res = el_client.upsert_document(
@@ -158,6 +162,7 @@ async fn run() {
         }
 
         // sleepy eepy
+        info!("slumber");
         sleep(Duration::from_secs(config_copy.elastic_wave.query_interval_s)).await;
     }
 }
