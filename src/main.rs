@@ -112,9 +112,49 @@ async fn run() {
             }
         }
 
-        // clear out all active alarms
-        //debug!("clearing out active alarms");
-        // TODO
+        // update set of active alarms
+        let active_alarms_elastic_res = el_client
+            .get_all_document_ids(&config_copy.elastic.active_alarms_index).await;
+        match active_alarms_elastic_res {
+            Ok(active_alarms_elastic) => {
+                let elastic_set: HashSet<String> = active_alarms_elastic
+                    .iter()
+                    .cloned()
+                    .collect();
+                let wave_suite_set: HashSet<String> = alarm_ids
+                    .iter()
+                    .cloned()
+                    .collect();
+                let delete_us = elastic_set.difference(&wave_suite_set);
+                let add_us = wave_suite_set.difference(&elastic_set);
+
+                for delete_me in delete_us {
+                    debug!("removing {:?} from active alarms", delete_me);
+                    let delete_res = el_client.delete_document(
+                        &config_copy.elastic.active_alarms_index,
+                        delete_me,
+                    ).await;
+                    if let Err(e) = delete_res {
+                        error!("failed to remove {:?} from active alarms: {}", delete_me, e);
+                    }
+                }
+
+                for add_me in add_us {
+                    debug!("adding {:?} to active alarms", add_me);
+                    let add_res = el_client.upsert_document(
+                        &config_copy.elastic.active_alarms_index,
+                        add_me,
+                        serde_json::json!({}),
+                    ).await;
+                    if let Err(e) = add_res {
+                        error!("failed to add {:?} to active alarms: {}", add_me, e);
+                    }
+                }
+            },
+            Err(e) => {
+                error!("failed to obtain all active alarms: {}", e);
+            },
+        }
 
         // sleepy eepy
         sleep(Duration::from_secs(config_copy.elastic_wave.query_interval_s)).await;

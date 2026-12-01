@@ -1,6 +1,7 @@
 use std::fmt;
 
 use reqwest::{Certificate, Client};
+use serde::{Deserialize, Serialize};
 use tracing::debug;
 use url::Url;
 
@@ -8,10 +9,32 @@ use url::Url;
 #[derive(Debug)]
 pub enum Error {
     HttpClient(reqwest::Error),
+    Json(serde_json::Error),
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::HttpClient(e) => write!(f, "HTTP client error: {}", e),
+            Self::Json(e) => write!(f, "JSON parsing error: {}", e),
+        }
+    }
+}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::HttpClient(e) => Some(e),
+            Self::Json(e) => Some(e),
+        }
+    }
 }
 impl From<reqwest::Error> for Error {
     fn from(value: reqwest::Error) -> Self {
         Self::HttpClient(value)
+    }
+}
+impl From<serde_json::Error> for Error {
+    fn from(value: serde_json::Error) -> Self {
+        Self::Json(value)
     }
 }
 
@@ -57,6 +80,25 @@ impl fmt::Debug for AuthInfo {
                     .finish(),
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+struct SearchResponse {
+    pub hits: SearchHitInfo,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+struct SearchHitInfo {
+    pub hits: Vec<SearchHit>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+struct SearchHit {
+    #[serde(rename = "_id")]
+    pub id: String,
+
+    #[serde(rename = "sort")]
+    pub sort_key: serde_json::Value,
 }
 
 pub struct ElasticClient {
@@ -186,5 +228,50 @@ impl ElasticClient {
             },
             Err(e) => Err(Error::HttpClient(e))
         }
+    }
+
+    pub async fn get_all_document_ids(&self, index: &str) -> Result<Vec<String>, Error> {
+        let mut search_url = self.base_url.clone();
+        let mut search_path_segs = search_url.path_segments_mut()
+            .expect("base URL does not have path segments");
+        search_path_segs.push(index);
+        search_path_segs.push("_search");
+        drop(search_path_segs);
+
+        let mut search_after = serde_json::Value::Null;
+        let mut ids = Vec::new();
+        loop {
+            let mut base_query_body = serde_json::json!({
+                "query": {
+                    "match_all": {},
+                },
+                "sort": [
+                    {"_id": "asc"},
+                ],
+            });
+            if !search_after.is_null() {
+                base_query_body["search_after"] = search_after.clone();
+            }
+            let base_query_body_string = serde_json::to_string(&base_query_body)
+                .expect("failed to serialize serde_json::Value to JSON?!");
+
+            let mut builder = self.client
+                .post(search_url.clone());
+            builder = self.auth_info.apply_to_builder(builder);
+            let response = builder
+                .body(base_query_body_string)
+                .send().await?;
+            response.error_for_status_ref()?;
+            let results_string = response.text().await?;
+            let results_json: SearchResponse = serde_json::from_str(&results_string)?;
+            if results_json.hits.hits.len() == 0 {
+                break;
+            }
+            for result in results_json.hits.hits {
+                ids.push(result.id);
+                search_after = result.sort_key;
+            }
+        }
+        Ok(ids)
     }
 }
