@@ -259,6 +259,7 @@ impl ElasticClient {
                 .post(search_url.clone());
             builder = self.auth_info.apply_to_builder(builder);
             let response = builder
+                .header("Content-Type", "application/json")
                 .body(base_query_body_string)
                 .send().await?;
             response.error_for_status_ref()?;
