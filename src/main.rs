@@ -67,8 +67,14 @@ async fn run() {
 
     let config_string = std::fs::read_to_string(&opts.config_path)
         .expect("failed to read config file");
-    let config: Config = toml::from_str(&config_string)
+    let mut config: Config = toml::from_str(&config_string)
         .expect("failed to parse config file");
+
+    // ensure config is valid
+    if config.elastic_wave.batch_size == 0 {
+        // well this certainly isn't
+        config.elastic_wave.batch_size = 1;
+    }
 
     // set up WaveSuite client
     let ws_custom_certs = config.wave_suite.custom_trusted_certificates()
@@ -123,7 +129,7 @@ async fn run() {
 
         // upsert each alarm's info into an Elastic document
         info!("fetching alarm details");
-        let mut upsert_buffer = Vec::with_capacity(10);
+        let mut upsert_buffer = Vec::with_capacity(config_copy.elastic_wave.batch_size);
         for alarm_id in &alarm_ids {
             let alarm = wave_suite_client.get_alarm_by_id(alarm_id)
                 .await.expect("failed to get alarm");
@@ -131,7 +137,7 @@ async fn run() {
                 .expect("failed to serialize alarm to JSON");
             upsert_buffer.push(DocumentToUpsert::new_owned(alarm_id.clone(), alarm_json));
 
-            if upsert_buffer.len() >= 10 {
+            if upsert_buffer.len() >= config_copy.elastic_wave.batch_size {
                 upsert_batch(
                     &el_client,
                     &config_copy.elastic.alarm_info_index,

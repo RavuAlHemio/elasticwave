@@ -84,7 +84,7 @@ pub struct ElasticConfig {
     pub trust_system_certificate_authorities: bool,
 }
 impl ElasticConfig {
-    fn default_trust_system_certificate_authorities() -> bool { true }
+    const fn default_trust_system_certificate_authorities() -> bool { true }
 
     pub fn custom_trusted_certificates(&self) -> Result<Option<Vec<Certificate>>, reqwest::Error> {
         if let Some(ctcf) = self.custom_trusted_certificate_file.as_ref() {
@@ -101,4 +101,10 @@ impl ElasticConfig {
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct ElasticWaveConfig {
     pub query_interval_s: u64,
+
+    #[serde(default = "ElasticWaveConfig::default_batch_size")]
+    pub batch_size: usize,
+}
+impl ElasticWaveConfig {
+    const fn default_batch_size() -> usize { 10 }
 }
