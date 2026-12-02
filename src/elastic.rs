@@ -247,7 +247,7 @@ impl ElasticClient {
             .post(bulk_url);
         builder = self.auth_info.apply_to_builder(builder);
         let response_res = builder
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/x-ndjson")
             .body(body_bytes)
             .send().await;
         match response_res {
